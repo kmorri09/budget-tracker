@@ -1,14 +1,15 @@
 import { budgetToday } from "../../../lib/budget-date";
-import { and, desc, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "../../../lib/auth";
 import { getDatabase } from "../../../lib/db";
-import { accounts, allocations, budgetAdjustments, cardCoverageAdjustments, cardPaymentApplications, cardPayments, categorizationRules, categories, rawProviderTransactions, reviewItems, transactions } from "../../../lib/schema";
+import { accounts, allocations, budgetAdjustments, cardCoverageAdjustments, cardPaymentApplications, cardPayments, categorizationRules, categories, rawProviderTransactions, transactions } from "../../../lib/schema";
 import { calculateCategoryBalance } from "../../../lib/category-balance";
 import { calculateAvailableToAssignCents } from "../../../lib/budget-balance";
 import { calculateAccountLedgerCents } from "../../../lib/account-ledger";
 import { suggestCategory, type ProviderCategory } from "../../../lib/category-suggestions";
 import { loadPaymentWorkspace } from "../../../lib/payment-workspace";
+import { canConfirmObligationExpense } from "../../../lib/obligation-status";
 
 const centsToAmount = (cents: number) => Math.round(cents) / 100;
 const isoDate = (value: Date) => value.toISOString().slice(0, 10);
@@ -17,14 +18,13 @@ export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   return getDatabase().transaction(async db => {
-  const [accountRows, categoryRows, categoryRuleRows, transactionRows, allocationRows, budgetAdjustmentRows, reviewRows, paymentRows, paymentApplicationRows, coverageAdjustmentRows, rawProviderRows] = await Promise.all([
+  const [accountRows, categoryRows, categoryRuleRows, transactionRows, allocationRows, budgetAdjustmentRows, paymentRows, paymentApplicationRows, coverageAdjustmentRows, rawProviderRows] = await Promise.all([
     db.select().from(accounts).where(eq(accounts.userId, user.id)),
     db.select().from(categories).where(eq(categories.userId, user.id)),
     db.select().from(categorizationRules).where(eq(categorizationRules.userId, user.id)),
     db.select().from(transactions).where(eq(transactions.userId, user.id)).orderBy(desc(transactions.effectiveDate), desc(transactions.createdAt)),
     db.select().from(allocations).where(eq(allocations.userId, user.id)),
     db.select().from(budgetAdjustments).where(eq(budgetAdjustments.userId, user.id)),
-    db.select().from(reviewItems).where(and(eq(reviewItems.userId, user.id), eq(reviewItems.status, "open"))),
     db.select().from(cardPayments).where(eq(cardPayments.userId, user.id)),
     db.select().from(cardPaymentApplications).where(eq(cardPaymentApplications.userId, user.id)),
     db.select().from(cardCoverageAdjustments).where(eq(cardCoverageAdjustments.userId, user.id)),
@@ -79,7 +79,7 @@ export async function GET() {
   const suggestionHistory = activeTransactionRows.map(transaction => ({ id: transaction.id, description: transaction.description, categoryId: transaction.categoryId, accountId: transaction.accountId }));
   const currentDate = budgetToday();
   const paymentWorkspace = await loadPaymentWorkspace(db, user.id, currentDate);
-  const { obligationRows, obligationCandidates, matchDecisionRows, obligationPlans } = paymentWorkspace;
+  const { obligationRows, obligationCandidates, matchDecisionRows, obligationPlans, reviewRows } = paymentWorkspace;
   const paymentCategories = new Map(paymentWorkspace.managedCategories.map(category => [category.id, category]));
   const withPaymentFunding = (category: typeof managedCategories[number]) => {
     const funding = paymentCategories.get(category.id)!;
@@ -118,7 +118,7 @@ export async function GET() {
       const plan = obligationPlans.get(obligation.id)!;
       const dismissedMatches = matchDecisionRows.filter(decision => decision.obligationId === obligation.id && decision.status === "dismissed").flatMap(decision => {
         const candidate = obligationCandidates.find(item => item.id === decision.candidateId && item.type === decision.candidateType);
-        return candidate?.id && candidate.type ? [{ id: candidate.id, type: candidate.type, date: candidate.effectiveDate, amount: centsToAmount(candidate.amountCents), description: candidate.description }] : [];
+        return candidate?.id && candidate.type && canConfirmObligationExpense(obligation.categoryId, candidate) ? [{ id: candidate.id, type: candidate.type, date: candidate.effectiveDate, amount: centsToAmount(candidate.amountCents), description: candidate.description }] : [];
       });
       const suggestedTransaction = plan.suggestion?.type === "transaction" ? transactionById.get(plan.suggestion.id ?? "") : null;
       const suggestedPayment = plan.suggestion?.type === "payment" ? paymentRows.find(payment => payment.id === plan.suggestion?.id) : null;

@@ -83,6 +83,17 @@ test("uncertain amount changes require confirmation and dismissals persist", () 
   assert.equal(planObligations([obligation], [candidate], [{ obligationId: "hyatt", candidateType: "transaction", candidateId: "sep", status: "dismissed" }], "2026-09-20").get("hyatt").suggestion, null);
 });
 
+test("suggested confirmations prefer expenses in the obligation category or still in review", () => {
+  const obligation = { id: "hyatt", name: "Hyatt Payment", amountCents: 19000, dueDate: "2026-09-05", accountId: "cash", categoryId: "fees" };
+  const expected = { id: "expected", type: "transaction", kind: "expense", categoryId: "fees", description: "Hyatt credit card", amountCents: 24000, effectiveDate: "2026-09-06", accountId: "cash" };
+  const outside = { ...expected, id: "outside", categoryId: "travel", effectiveDate: "2026-09-07" };
+  const suggestion = candidates => planObligations([obligation], candidates, [], "2026-09-10").get("hyatt").suggestion?.id;
+  assert.equal(suggestion([expected, outside]), "expected");
+  assert.equal(suggestion([expected, { ...outside, needsReview: true }]), "outside");
+  assert.equal(suggestion([expected, { ...outside, categoryId: null }]), "outside");
+  assert.equal(suggestion([expected, { ...outside, kind: "transfer_out", categoryId: null }]), "expected");
+});
+
 test("one charge cannot satisfy two obligations and duplicate cycle charges require review", () => {
   const base = { amountCents: 19_000, dueDate: "2026-09-05", accountId: "sofi", cadence: "Monthly" };
   const charge = { id: "sep", type: "transaction", description: "Hyatt credit card", amountCents: 19_000, effectiveDate: "2026-09-07", accountId: "sofi" };

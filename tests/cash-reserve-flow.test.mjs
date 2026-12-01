@@ -154,15 +154,21 @@ test("a manually confirmed bank withdrawal clears the current obligation reserve
   await db.insert(schema.categories).values({ id: "match-fees", userId: "owner", name: "Match fees" });
   await db.insert(schema.obligations).values({ id: "match-hyatt", userId: "owner", accountId: "cash", categoryId: "match-fees", name: "Hyatt Payment", amountCents: 19000, dueDate: today, cadence: "Monthly" });
   await db.insert(schema.transactions).values([
-    { id: "match-withdrawal", userId: "owner", accountId: "cash", kind: "transfer_out", amountCents: 18500, effectiveDate: today, description: "CHASE CREDIT CRD" },
-    { id: "match-pending", userId: "owner", accountId: "cash", kind: "transfer_out", amountCents: 18500, effectiveDate: today, description: "CHASE CREDIT CRD", pending: true, status: "pending" },
+    { id: "match-withdrawal", userId: "owner", accountId: "cash", categoryId: "insurance", kind: "expense", amountCents: 18500, effectiveDate: today, description: "CHASE CREDIT CRD" },
+    { id: "match-pending", userId: "owner", accountId: "cash", kind: "expense", amountCents: 18500, effectiveDate: today, description: "CHASE CREDIT CRD", pending: true, status: "pending" },
+    { id: "match-transfer", userId: "owner", accountId: "cash", kind: "transfer_out", amountCents: 18500, effectiveDate: today, description: "CHASE CREDIT CRD" },
   ]);
+  await db.insert(schema.reviewItems).values({ id: "match-review", userId: "owner", transactionId: "match-withdrawal", kind: "bank_transaction", title: "Review expense", status: "resolved" });
   const before = await loadPaymentWorkspace(db, "owner", today);
   assert.equal(before.obligationPlans.get("match-hyatt").suggestion, null);
   assert.equal(before.managedCategories.find(c => c.id === "match-fees").cashReserveShortfall, 190);
   const input = { obligationId: "match-hyatt", candidateType: "transaction", candidateId: "match-withdrawal", status: "confirmed" };
   assert.equal((await saveObligationMatch(db, "owner", { ...input, candidateId: "match-pending" })).status, 400);
+  assert.equal((await saveObligationMatch(db, "owner", { ...input, candidateId: "match-transfer" })).status, 400);
+  assert.equal((await saveObligationMatch(db, "owner", input)).status, 400);
+  await db.update(schema.reviewItems).set({ status: "open" }).where(eq(schema.reviewItems.id, "match-review"));
   assert.equal((await saveObligationMatch(db, "owner", input)).status, 200);
+  await db.update(schema.reviewItems).set({ status: "resolved" }).where(eq(schema.reviewItems.id, "match-review"));
   assert.equal((await saveObligationMatch(db, "owner", input)).status, 200);
   assert.equal((await saveObligationMatch(db, "owner", { ...input, obligationId: "bill" })).status, 409);
   const after = await loadPaymentWorkspace(db, "owner", today);

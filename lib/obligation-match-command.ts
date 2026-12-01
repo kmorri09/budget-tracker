@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { budgetToday } from "./budget-date";
 import type { Database } from "./db";
-import { nearestScheduledDate } from "./obligation-status";
+import { canConfirmObligationExpense, nearestScheduledDate } from "./obligation-status";
 import { loadPaymentWorkspace } from "./payment-workspace";
 import { auditEvents, obligationMatchDecisions } from "./schema";
 
@@ -22,18 +22,18 @@ export async function saveObligationMatch(db: Pick<Database, "transaction">, use
       const obligation = workspace.obligationRows.find(row => row.id === input.obligationId);
       if (!obligation) return NextResponse.json({ error: "Obligation not found" }, { status: 404 });
       const candidate = workspace.obligationCandidates.find(row => row.id === input.candidateId && row.type === input.candidateType);
-      if (!candidate || candidate.effectiveDate > today) return NextResponse.json({ error: "Choose a posted withdrawal or recorded payment that has already occurred." }, { status: 400 });
+      if (!candidate || candidate.effectiveDate > today) return NextResponse.json({ error: "Choose a posted charge that has already occurred." }, { status: 400 });
 
       const decisions = workspace.matchDecisionRows.filter(row => row.candidateId === input.candidateId && row.candidateType === input.candidateType);
+      if (decisions.some(row => row.obligationId === obligation.id && row.status === input.status)) return NextResponse.json({ ok: true });
       if (input.status === "confirmed") {
         if (decisions.some(row => row.status === "confirmed" && row.obligationId !== obligation.id)) return NextResponse.json({ error: "This charge is already confirmed for another obligation." }, { status: 409 });
+        if (!canConfirmObligationExpense(obligation.categoryId, candidate)) return NextResponse.json({ error: "Choose an expense in this obligation’s category or one that still needs categorization or review." }, { status: 400 });
         const cycle = nearestScheduledDate(obligation, candidate.effectiveDate);
         const hasConfirmedMatch = workspace.obligationPlans.get(obligation.id)?.history.some(row => row.confidence === "confirmed"
           && (row.id !== candidate.id || row.type !== candidate.type) && nearestScheduledDate(obligation, row.effectiveDate) === cycle);
         if (hasConfirmedMatch) return NextResponse.json({ error: "Unmatch the confirmed charge for this billing cycle before choosing another." }, { status: 409 });
       }
-      if (decisions.some(row => row.obligationId === obligation.id && row.status === input.status)) return NextResponse.json({ ok: true });
-
       await tx.insert(obligationMatchDecisions).values({ id: randomUUID(), userId, ...input }).onConflictDoUpdate({
         target: [obligationMatchDecisions.obligationId, obligationMatchDecisions.candidateType, obligationMatchDecisions.candidateId],
         set: { status: input.status },

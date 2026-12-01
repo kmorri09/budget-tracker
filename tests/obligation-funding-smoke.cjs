@@ -38,11 +38,12 @@ const fixture = {
       const errors = [];
       let saved, reserveSaved, paycheck, matchSaved;
       const activity = [];
+      const reviews = [];
       page.on('pageerror', error => { errors.push(error.message); console.error(error.stack); });
       await page.route('**/api/**', route => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === '/api/auth/session') return route.fulfill({ json: { user: { displayName: 'Fixture owner' } } });
-        if (pathname === '/api/dashboard') return route.fulfill({ json: { ...fixture, paycheck, activity } });
+        if (pathname === '/api/dashboard') return route.fulfill({ json: { ...fixture, paycheck, activity, reviews } });
         if (pathname === '/api/budget/paycheck') {
           const { anchorDate, amountCents } = route.request().postDataJSON();
           paycheck = { anchorDate, nextDate: anchorDate, amount: amountCents / 100 };
@@ -107,13 +108,20 @@ const fixture = {
       await page.getByRole('button', { name: 'Save paycheck schedule', exact: true }).click();
       await page.getByText(`Next paycheck ${date} · about $4,350.00`, { exact: true }).waitFor();
       assert.deepEqual(paycheck, { anchorDate: date, nextDate: date, amount: 4350 });
-      const withdrawal = { id: 'withdrawal', description: 'CHASE CREDIT CRD', amount: 185, date, kind: 'transfer_out', status: 'posted', pending: false, accountId: 'checking', account: 'Checking', category: null, categoryId: null, remainingToPay: 0, paymentStatus: 'Not applicable', source: 'plaid' };
-      activity.push(withdrawal, { ...withdrawal, id: 'pending', description: 'CHASE PENDING', status: 'pending', pending: true });
+      const withdrawal = { id: 'withdrawal', description: 'CHASE CREDIT CRD', amount: 185, date, kind: 'expense', status: 'posted', pending: false, accountId: 'checking', account: 'Checking', category: 'Insurance', categoryId: 'insurance', remainingToPay: 0, paymentStatus: 'Not applicable', source: 'plaid' };
+      const reviewed = { ...withdrawal, id: 'reviewed', description: 'CHASE IN REVIEW', category: 'Ruoom', categoryId: 'room' };
+      reviews.push({ id: 'review', kind: 'bank_transaction', title: 'Review expense', transaction: reviewed, suggestion: null });
+      activity.push(withdrawal, reviewed,
+        { ...withdrawal, id: 'uncategorized', description: 'CHASE UNCATEGORIZED', category: null, categoryId: null },
+        { ...reviewed, id: 'other', description: 'CHASE OTHER CATEGORY' },
+        { ...withdrawal, id: 'pending', description: 'CHASE PENDING', status: 'pending', pending: true },
+        { ...withdrawal, id: 'transfer', description: 'CHASE TRANSFER', kind: 'transfer_out' });
       await page.reload();
       await page.getByRole('row').filter({ hasText: 'Prudential Whole' }).getByRole('button', { name: /^Match a charge/ }).click();
       const match = page.getByRole('dialog', { name: 'Match a charge', exact: true });
       await match.getByRole('combobox', { name: 'Matching charge' }).fill('CHASE');
-      assert.equal(await match.getByRole('option').count(), 1);
+      assert.equal(await match.getByRole('option').count(), 3);
+      assert.equal(await match.getByRole('option', { name: /OTHER CATEGORY|PENDING|TRANSFER/ }).count(), 0);
       await match.getByRole('option', { name: /\$185\.00.*CHASE CREDIT CRD/ }).click();
       await match.getByRole('button', { name: 'Confirm match', exact: true }).click();
       await match.waitFor({ state: 'detached' });

@@ -33,7 +33,7 @@ export default function CoverOverspendingDialog({ dashboard, mode = "all", onEdi
 
   return <dialog ref={dialog} className="entry-dialog reconcile-dialog" aria-labelledby={titleId} onCancel={event => { if (busy) event.preventDefault(); else onClose(); }}>
     <div className="modal-top"><div><p className="eyebrow">{cashOnly ? "Urgent cash funding" : "Category funding"}</p><h2 id={titleId}>{heading}</h2></div><button type="button" className="close-button" aria-label={`Close ${heading.toLowerCase()}`} disabled={busy} onClick={onClose}>×</button></div>
-    <p className="field-help">{cashOnly ? "These expenses have already left your cash accounts. Allocate from available to assign to cover their funding shortfalls. Existing allocations and category refunds cover cash spending first; credit-card purchases are excluded. Only posted or cleared expenses through the allocation date are included." : "Choose the categories to bring current. Each receives enough money from available to assign to bring its negative Available balance to $0.00."}</p>
+    <p className="field-help">{cashOnly ? "These expenses have already left your cash accounts. Allocate from available to assign to cover them. Cash expenses have priority over unpaid card purchases. Funding already used by recorded card payments is deducted. Only posted or cleared expenses through the allocation date are included." : "Choose the categories to bring current. Each receives enough money from available to assign to bring its negative Available balance to $0.00."}</p>
     <form onSubmit={async event => {
       event.preventDefault();
       if (busy || !chosen.length) return;

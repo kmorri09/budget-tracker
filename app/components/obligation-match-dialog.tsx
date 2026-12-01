@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { budgetToday } from "../../lib/budget-date";
+import { canConfirmObligationExpense } from "../../lib/obligation-status";
 import { money, type DashboardData, type Obligation } from "../../lib/workspace-types";
 import Typeahead from "./typeahead";
 
@@ -13,10 +14,13 @@ export default function ObligationMatchDialog({ obligation, dashboard, onClose, 
   const [includeOtherAccounts, setIncludeOtherAccounts] = useState(false);
   const [selected, setSelected] = useState("");
   const today = budgetToday();
-  const choices = dashboard ? [
-    ...dashboard.activity.filter(entry => entry.status === "posted" && !entry.pending && entry.date <= today && ["expense", "transfer_out", "card_payment"].includes(entry.kind) && (includeOtherAccounts || entry.accountId === obligation.accountId)).map(entry => ({ id: entry.id, type: "transaction" as const, description: entry.description, date: entry.date, amount: entry.amount, account: entry.account, source: entry.category ?? "Transaction" })),
-    ...dashboard.payments.filter(payment => payment.editable && payment.date <= today && (includeOtherAccounts || [payment.fromAccountId, payment.toAccountId].includes(obligation.accountId))).map(payment => ({ id: payment.id, type: "payment" as const, description: payment.description, date: payment.date, amount: payment.amount, account: `${payment.fromAccount} → ${payment.toAccount}`, source: "Recorded card payment" })),
-  ].sort((a, b) => b.date.localeCompare(a.date)) : [];
+  const underReview = new Set(dashboard?.reviews.map(review => review.transaction?.id));
+  const choices = dashboard?.activity
+    .filter(entry => entry.status === "posted" && !entry.pending && entry.date <= today
+      && (includeOtherAccounts || entry.accountId === obligation.accountId)
+      && canConfirmObligationExpense(obligation.categoryId, { kind: entry.kind, categoryId: entry.categoryId, needsReview: underReview.has(entry.id) }))
+    .map(entry => ({ id: entry.id, type: "transaction" as const, description: entry.description, date: entry.date, amount: entry.amount, account: entry.account, source: entry.category ?? "Uncategorized" }))
+    .sort((a, b) => b.date.localeCompare(a.date)) ?? [];
   const charge = dashboard ? choices.find(choice => `${choice.type}:${choice.id}` === selected) : obligation.suggestion;
 
   useEffect(() => {
@@ -39,7 +43,7 @@ export default function ObligationMatchDialog({ obligation, dashboard, onClose, 
   return <dialog ref={dialog} className="entry-dialog obligation-match-dialog" aria-labelledby={titleId} onCancel={event => { if (busy) event.preventDefault(); else onClose(); }}>
     <div className="modal-top"><div><p className="eyebrow">Check the withdrawal</p><h2 id={titleId}>{dashboard ? "Match a charge" : "Review suggested charge"}</h2></div><button type="button" className="close-button" aria-label="Close charge review" disabled={busy} onClick={onClose}>×</button></div>
     {dashboard && <fieldset disabled={busy}>
-      <p className="field-help">Choose the posted withdrawal or recorded card payment for <strong>{obligation.name}</strong>.</p>
+      <p className="field-help">Choose a posted expense for <strong>{obligation.name}</strong> in {obligation.category}, or one that still needs categorization or review.</p>
       <label className="toggle-field"><input type="checkbox" checked={includeOtherAccounts} onChange={event => { setIncludeOtherAccounts(event.target.checked); setSelected(""); }} /> Include other accounts</label>
       <Typeahead key={String(includeOtherAccounts)} label="Matching charge" value={selected} onChange={setSelected} options={choices.map(choice => ({ value: `${choice.type}:${choice.id}`, label: `${choice.date} · ${money(choice.amount)} · ${choice.description} · ${choice.account} · ${choice.source}` }))} placeholder="Search by description, date, or amount" required={false} />
     </fieldset>}

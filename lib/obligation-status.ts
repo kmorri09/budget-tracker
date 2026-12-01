@@ -1,11 +1,15 @@
 const DAY_MS = 86_400_000;
 const GENERIC_WORDS = new Set(["the", "payment", "card", "balance", "statement", "bill", "transfer", "autopay", "online"]);
 
-export type ObligationCoverage = { id?: string; type?: "transaction" | "payment"; amountCents: number; description: string; effectiveDate: string; accountId?: string; fromAccountId?: string; toAccountId?: string };
-export type ObligationForCoverage = { id?: string; amountCents: number; name: string; dueDate: string; accountId: string; cadence?: string | null };
+export type ObligationCoverage = { id?: string; type?: "transaction" | "payment"; amountCents: number; description: string; effectiveDate: string; accountId?: string; fromAccountId?: string; toAccountId?: string; kind?: string; categoryId?: string | null; needsReview?: boolean };
+export type ObligationForCoverage = { id?: string; amountCents: number; name: string; dueDate: string; accountId: string; cadence?: string | null; categoryId?: string };
 export type MatchDecision = { obligationId: string; candidateType: string; candidateId: string; status: string };
 export type ObligationMatch = ObligationCoverage & { confidence: "automatic" | "confirmed"; score: number };
 export type ObligationPlan = { nextChargeDate: string; expectedAmountCents: number; amountSource: "planned" | "observed"; lastCharge: ObligationMatch | null; previousCharge: ObligationMatch | null; covered: boolean; suggestion: ObligationCoverage | null; history: ObligationMatch[] };
+
+export function canConfirmObligationExpense(categoryId: string, expense: Pick<ObligationCoverage, "kind" | "categoryId" | "needsReview">) {
+  return expense.kind === "expense" && (expense.categoryId == null || expense.categoryId === categoryId || expense.needsReview === true);
+}
 
 function tokens(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").split(/\s+/).filter(token => token.length > 2 && !GENERIC_WORDS.has(token));
@@ -114,7 +118,9 @@ export function planObligations(obligations: ObligationForCoverage[], candidates
       : obligation.dueDate;
     const after = lastCharge && lastCharge.effectiveDate >= forecastFrom ? addDays(lastCharge.effectiveDate, 1) : forecastFrom;
     const nextChargeDate = kind === "once" ? obligation.dueDate : nextOccurrence(anchor, obligation.cadence, after);
-    const suggestions = scored.filter(pair => pair.obligation === obligation && (pair.strength === "possible" || pair.strength === "automatic") && !assigned.has(`${pair.candidate.type}:${pair.candidate.id}`) && !assignedCycles.has(`${obligation.id}:${nearestScheduledDate(obligation, pair.candidate.effectiveDate)}`)).sort((a, b) => b.candidate.effectiveDate.localeCompare(a.candidate.effectiveDate) || b.score - a.score);
+    const suggestions = scored.filter(pair => pair.obligation === obligation
+      && (!obligation.categoryId || canConfirmObligationExpense(obligation.categoryId, pair.candidate))
+      && (pair.strength === "possible" || pair.strength === "automatic") && !assigned.has(`${pair.candidate.type}:${pair.candidate.id}`) && !assignedCycles.has(`${obligation.id}:${nearestScheduledDate(obligation, pair.candidate.effectiveDate)}`)).sort((a, b) => b.candidate.effectiveDate.localeCompare(a.candidate.effectiveDate) || b.score - a.score);
     result.set(obligation.id ?? "", { nextChargeDate, expectedAmountCents: lastCharge?.amountCents ?? obligation.amountCents, amountSource: lastCharge ? "observed" : "planned", lastCharge, previousCharge: history[1] ?? null, covered, suggestion: suggestions[0]?.candidate ?? null, history });
   }
   return result;

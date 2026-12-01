@@ -31,3 +31,22 @@ test("dashboard amounts use exact cents and funding removals remain part of the 
   const result = dashboardCashExpenseFunding({ managedAccounts: accounts, managedCategories: categories, allocations: [{ categoryId: "food", amount: -0.1, date }], activity: [{ id: "cash", accountId: "cash", categoryId: "food", kind: "expense", amount: 0.2, status: "posted", pending: false, date }] }, date);
   assert.equal(result.shortfalls[0].amountCents, 30);
 });
+
+test("cash expenses cannot reuse funding already applied to tracked-card payments", () => {
+  const payment = (amount, date) => ({ type: "payment", amount, date });
+  const dashboard = {
+    managedAccounts: accounts,
+    managedCategories: categories,
+    allocations: [{ categoryId: "food", amount: 720.60, date }],
+    activity: [
+      { id: "cash", accountId: "cash", categoryId: "food", kind: "expense", amount: 599.82, status: "posted", pending: false, date },
+      { id: "paid", accountId: "card", categoryId: "food", kind: "expense", amount: 225.78, status: "posted", pending: false, date, coverageLinks: [payment(225.78, date)] },
+      { id: "unpaid", accountId: "card", categoryId: "food", kind: "expense", amount: 112.89, status: "posted", pending: false, date, coverageLinks: [payment(112.89, "2026-10-30")] },
+    ],
+  };
+  assert.deepEqual(dashboardCashExpenseFunding(dashboard, date).shortfalls, [
+    { categoryId: "food", cashSpentCents: 59982, amountCents: 10500 },
+  ]);
+  dashboard.allocations.push({ categoryId: "food", amount: 105, date });
+  assert.deepEqual(dashboardCashExpenseFunding(dashboard, date).shortfalls, []);
+});
