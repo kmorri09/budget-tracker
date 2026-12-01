@@ -9,7 +9,7 @@ const entry = (id, overrides = {}) => ({ id, accountId: "cash", categoryId: "foo
 const allocation = (amountCents, effectiveDate = date) => ({ categoryId: "food", amountCents, effectiveDate });
 
 test("cash funding has priority over card spending in a shared category, including partial funding and refunds", () => {
-  const transactions = [entry("cash", { amountCents: 10001 }), entry("savings", { accountId: "savings", amountCents: 2000, status: "cleared" }), entry("card", { accountId: "card", amountCents: 50000 }), entry("refund", { kind: "refund", accountId: "card", amountCents: 1001 })];
+  const transactions = [entry("cash", { amountCents: 10001 }), entry("savings", { accountId: "savings", amountCents: 2000, status: "cleared" }), entry("card", { accountId: "card", amountCents: 50000 }), entry("cash-refund", { kind: "refund", amountCents: 1001 }), entry("card-credit", { kind: "refund", accountId: "card", amountCents: 9000 })];
   const result = calculateCashExpenseFunding(accounts, categories, [allocation(5000)], transactions, date);
   assert.deepEqual(result, { shortfalls: [{ categoryId: "food", cashSpentCents: 12001, amountCents: 6000 }], uncategorizedIds: [] });
   assert.deepEqual(calculateCashExpenseFunding(accounts, categories, [allocation(11000)], transactions, date).shortfalls, []);
@@ -40,7 +40,7 @@ test("cash expenses cannot reuse funding already applied to tracked-card payment
     allocations: [{ categoryId: "food", amount: 720.60, date }],
     activity: [
       { id: "cash", accountId: "cash", categoryId: "food", kind: "expense", amount: 599.82, status: "posted", pending: false, date },
-      { id: "paid", accountId: "card", categoryId: "food", kind: "expense", amount: 225.78, status: "posted", pending: false, date, coverageLinks: [payment(225.78, date)] },
+      { id: "paid", accountId: "card", categoryId: "food", kind: "expense", amount: 225.78, status: "posted", pending: false, date, coverageLinks: [payment(112.89, date)], cardCoverageAdjustments: [{ amount: 112.89, date }] },
       { id: "unpaid", accountId: "card", categoryId: "food", kind: "expense", amount: 112.89, status: "posted", pending: false, date, coverageLinks: [payment(112.89, "2026-10-30")] },
     ],
   };

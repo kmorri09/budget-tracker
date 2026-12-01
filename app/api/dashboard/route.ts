@@ -40,7 +40,13 @@ export async function GET() {
     paymentAppliedByTransaction.set(application.transactionId, (paymentAppliedByTransaction.get(application.transactionId) ?? 0) + application.amountCents);
     paymentAppliedByPayment.set(application.paymentId, (paymentAppliedByPayment.get(application.paymentId) ?? 0) + application.amountCents);
   }
-  for (const adjustment of coverageAdjustmentRows) paymentAppliedByTransaction.set(adjustment.transactionId, (paymentAppliedByTransaction.get(adjustment.transactionId) ?? 0) + adjustment.amountCents);
+  const coverageAdjustmentsByTransaction = new Map<string, { date: string; amount: number }[]>();
+  for (const adjustment of coverageAdjustmentRows) {
+    paymentAppliedByTransaction.set(adjustment.transactionId, (paymentAppliedByTransaction.get(adjustment.transactionId) ?? 0) + adjustment.amountCents);
+    const adjustments = coverageAdjustmentsByTransaction.get(adjustment.transactionId) ?? [];
+    adjustments.push({ date: adjustment.effectiveDate, amount: centsToAmount(adjustment.amountCents) });
+    coverageAdjustmentsByTransaction.set(adjustment.transactionId, adjustments);
+  }
   const accountLedgers = accountRows.map((account) => ({
     ...account,
     ledgerBalanceCents: calculateAccountLedgerCents(
@@ -92,7 +98,7 @@ export async function GET() {
     const paymentStatus = coverage?.status ?? "Not applicable";
     const coverageLinks = paymentWorkspace.cardCoverage.refunds.links.filter(link => link.transactionId === transaction.id).map(link => { const refund = transactionRows.find(t => t.id === link.refundId); return { id: link.refundId, description: refund?.description ?? "Refund", date: refund?.effectiveDate ?? "", amount: centsToAmount(link.amountCents), type: "refund" }; });
     for (const application of paymentApplicationRows.filter(a => a.transactionId === transaction.id)) { const payment = paymentRows.find(p => p.id === application.paymentId); if (payment) coverageLinks.push({ id: payment.id, description: payment.description, date: payment.effectiveDate, amount: centsToAmount(application.amountCents), type: "payment" }); }
-    return { id: transaction.id, description: transaction.description, amount: centsToAmount(transaction.amountCents), source: transaction.source, kind: transaction.kind, status: transaction.status, pending: transaction.pending, date: transaction.effectiveDate, category: transaction.categoryId ? categoryById.get(transaction.categoryId)?.name ?? null : null, categoryId: transaction.categoryId, account: account?.name ?? "Account", accountId: transaction.accountId, paymentStatus, remainingToPay: centsToAmount(coverage?.remainingCents ?? Math.max(0, transaction.amountCents - applied)), refunded: centsToAmount(coverage?.refundedCents ?? 0), cardCreditApplied: centsToAmount(coverage?.cardCreditCents ?? 0), coverageLinks };
+    return { id: transaction.id, description: transaction.description, amount: centsToAmount(transaction.amountCents), source: transaction.source, kind: transaction.kind, status: transaction.status, pending: transaction.pending, date: transaction.effectiveDate, category: transaction.categoryId ? categoryById.get(transaction.categoryId)?.name ?? null : null, categoryId: transaction.categoryId, account: account?.name ?? "Account", accountId: transaction.accountId, paymentStatus, remainingToPay: centsToAmount(coverage?.remainingCents ?? Math.max(0, transaction.amountCents - applied)), refunded: centsToAmount(coverage?.refundedCents ?? 0), cardCreditApplied: centsToAmount(coverage?.cardCreditCents ?? 0), cardCoverageAdjustments: coverageAdjustmentsByTransaction.get(transaction.id), coverageLinks };
   };
 
   return NextResponse.json({

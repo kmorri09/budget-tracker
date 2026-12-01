@@ -100,6 +100,17 @@ test("cash covering allocates only the cash shortfall, preserves card debt, and 
   assert.equal(JSON.parse(audits[0].afterJson).availableCents, -51234);
 });
 
+test("cash covering deducts migrated paid purchases and excludes card credits", async () => {
+  await db.insert(schema.accounts).values({ id: "card", userId: "user", name: "Card", institution: "Fixture", type: "credit_card" });
+  await db.insert(schema.transactions).values([
+    { id: "migrated", userId: "user", accountId: "card", categoryId: "groceries", kind: "expense", amountCents: 4000, effectiveDate: date, description: "Migrated card purchase" },
+    { id: "card-credit", userId: "user", accountId: "card", categoryId: "groceries", kind: "refund", amountCents: 900, effectiveDate: date, description: "Card statement credit" },
+  ]);
+  await db.insert(schema.cardCoverageAdjustments).values({ id: "migration", userId: "user", transactionId: "migrated", amountCents: 4000, effectiveDate: date, note: "Migration card coverage reconciliation" });
+  assert.deepEqual(await coverCategoryOverspending(db, "user", ["groceries"], date, "cash"), { categoriesFunded: 1, amount: 205 });
+  assert.deepEqual(await coverCategoryOverspending(db, "user", ["groceries"], date, "cash"), { categoriesFunded: 0, amount: 0 });
+});
+
 test("cash covering validates ownership for the whole batch and rolls back failed audit writes", async () => {
   await assert.rejects(coverCategoryOverspending(db, "user", ["groceries", "foreign"], date, "cash"), error => error instanceof CoverOverspendingError);
   assert.equal((await db.select().from(schema.allocations)).length, 2);

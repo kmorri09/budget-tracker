@@ -3,7 +3,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Database } from "./db";
 import { calculateCategoryBalance } from "./category-balance";
 import { calculateCashExpenseFunding } from "./cash-expense-funding";
-import { accounts, allocations, auditEvents, cardPaymentApplications, cardPayments, categories, transactions } from "./schema";
+import { accounts, allocations, auditEvents, cardCoverageAdjustments, cardPaymentApplications, cardPayments, categories, transactions } from "./schema";
 
 export class CoverOverspendingError extends Error {
   constructor(message: string, readonly status = 404) { super(message); this.name = "CoverOverspendingError"; }
@@ -22,15 +22,19 @@ export async function coverCategoryOverspending(db: Database, userId: string, ca
     ]);
     const cashShortfalls = new Map<string, number>();
     if (mode === "cash") {
-      const [accountRows, paidCardPurchases] = await Promise.all([
+      const [accountRows, paidCardPurchases, coverageAdjustments] = await Promise.all([
         tx.select().from(accounts).where(eq(accounts.userId, userId)),
         tx.select({ transactionId: cardPaymentApplications.transactionId, amountCents: cardPaymentApplications.amountCents, effectiveDate: cardPayments.effectiveDate })
           .from(cardPaymentApplications)
           .innerJoin(cardPayments, eq(cardPaymentApplications.paymentId, cardPayments.id))
           .innerJoin(transactions, eq(cardPaymentApplications.transactionId, transactions.id))
           .where(and(eq(cardPaymentApplications.userId, userId), inArray(transactions.categoryId, categoryIds))),
+        tx.select({ transactionId: cardCoverageAdjustments.transactionId, amountCents: cardCoverageAdjustments.amountCents, effectiveDate: cardCoverageAdjustments.effectiveDate })
+          .from(cardCoverageAdjustments)
+          .innerJoin(transactions, eq(cardCoverageAdjustments.transactionId, transactions.id))
+          .where(and(eq(cardCoverageAdjustments.userId, userId), inArray(transactions.categoryId, categoryIds))),
       ]);
-      for (const item of calculateCashExpenseFunding(accountRows, selected, allocationRows, transactionRows, date, paidCardPurchases).shortfalls) {
+      for (const item of calculateCashExpenseFunding(accountRows, selected, allocationRows, transactionRows, date, [...paidCardPurchases, ...coverageAdjustments]).shortfalls) {
         cashShortfalls.set(item.categoryId, item.amountCents);
       }
     }

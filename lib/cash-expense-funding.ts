@@ -1,7 +1,7 @@
 import type { DashboardData } from "./workspace-types";
 
 type FundingTransaction = { id: string; accountId: string; categoryId: string | null; kind: string; status: string; pending: boolean; effectiveDate: string; amountCents: number };
-type PaidCardPurchase = { transactionId: string; amountCents: number; effectiveDate: string };
+type CardPurchaseCoverage = { transactionId: string; amountCents: number; effectiveDate: string };
 
 export function calculateCashExpenseFunding(
   accounts: { id: string; type: string }[],
@@ -9,7 +9,7 @@ export function calculateCashExpenseFunding(
   allocations: { categoryId: string; amountCents: number; effectiveDate: string }[],
   transactions: FundingTransaction[],
   throughDate: string,
-  paidCardPurchases: PaidCardPurchase[] = [],
+  cardPurchaseCoverage: CardPurchaseCoverage[] = [],
 ) {
   const cashAccounts = new Set(accounts.filter(account => account.type !== "credit_card").map(account => account.id));
   const cardAccounts = new Set(accounts.filter(account => account.type === "credit_card").map(account => account.id));
@@ -19,9 +19,9 @@ export function calculateCashExpenseFunding(
   const paidByCategory = new Map<string, number>();
   const paidByPurchase = new Map<string, number>();
   const uncategorizedIds: string[] = [];
-  for (const payment of paidCardPurchases) {
-    if (payment.effectiveDate > throughDate) continue;
-    paidByPurchase.set(payment.transactionId, (paidByPurchase.get(payment.transactionId) ?? 0) + payment.amountCents);
+  for (const coverage of cardPurchaseCoverage) {
+    if (coverage.effectiveDate > throughDate) continue;
+    paidByPurchase.set(coverage.transactionId, (paidByPurchase.get(coverage.transactionId) ?? 0) + coverage.amountCents);
   }
   for (const allocation of allocations) {
     if (allocation.effectiveDate > throughDate) continue;
@@ -29,12 +29,12 @@ export function calculateCashExpenseFunding(
   }
   for (const entry of transactions) {
     if (entry.pending || !["posted", "cleared"].includes(entry.status) || entry.effectiveDate > throughDate) continue;
-    if (entry.kind === "refund" && entry.categoryId) {
+    if (entry.kind === "refund" && entry.categoryId && cashAccounts.has(entry.accountId)) {
       funding.set(entry.categoryId, (funding.get(entry.categoryId) ?? 0) + entry.amountCents);
     }
     if (entry.kind !== "expense") continue;
     if (cardAccounts.has(entry.accountId) && entry.categoryId) {
-      const paidCents = Math.min(entry.amountCents, paidByPurchase.get(entry.id) ?? 0);
+      const paidCents = Math.max(0, Math.min(entry.amountCents, paidByPurchase.get(entry.id) ?? 0));
       paidByCategory.set(entry.categoryId, (paidByCategory.get(entry.categoryId) ?? 0) + paidCents);
     }
     if (!cashAccounts.has(entry.accountId)) continue;
@@ -44,8 +44,8 @@ export function calculateCashExpenseFunding(
     }
     cashSpent.set(entry.categoryId, (cashSpent.get(entry.categoryId) ?? 0) + entry.amountCents);
   }
-  // Cash expenses have priority over unpaid purchases. Payments already made
-  // can use up existing funding, but cannot add card overspending to this list.
+  // Cash expenses have priority over unpaid purchases. Purchases already
+  // covered can use up funding, but cannot add card overspending to this list.
   const shortfalls = [...cashSpent].map(([categoryId, cashSpentCents]) => {
     const fundedCents = funding.get(categoryId) ?? 0;
     const usedCents = Math.min(Math.max(0, fundedCents), paidByCategory.get(categoryId) ?? 0);
@@ -60,7 +60,10 @@ export function dashboardCashExpenseFunding(dashboard: Pick<DashboardData, "mana
     dashboard.allocations.map(entry => ({ categoryId: entry.categoryId, amountCents: Math.round(entry.amount * 100), effectiveDate: entry.date })),
     dashboard.activity.map(entry => ({ ...entry, amountCents: Math.round(entry.amount * 100), effectiveDate: entry.date })),
     throughDate,
-    dashboard.activity.flatMap(entry => (entry.coverageLinks ?? []).filter(link => link.type === "payment").map(link => ({
+    dashboard.activity.flatMap(entry => [
+      ...(entry.coverageLinks ?? []).filter(link => link.type === "payment"),
+      ...(entry.cardCoverageAdjustments ?? []),
+    ].map(link => ({
       transactionId: entry.id, amountCents: Math.round(link.amount * 100), effectiveDate: link.date,
     }))),
   );
