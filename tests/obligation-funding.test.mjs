@@ -83,6 +83,18 @@ test("uncertain amount changes require confirmation and dismissals persist", () 
   assert.equal(planObligations([obligation], [candidate], [{ obligationId: "hyatt", candidateType: "transaction", candidateId: "sep", status: "dismissed" }], "2026-09-20").get("hyatt").suggestion, null);
 });
 
+test("an exact categorized withdrawal clears the paid cycle despite a different bank description", () => {
+  const bill = { id: "rent", name: "Rent", categoryId: "rent", amountCents: 260_000, dueDate: "2026-11-28", accountId: "cash", cadence: "Monthly" };
+  const charge = { id: "charge", type: "transaction", kind: "expense", categoryId: "rent", description: "ACH withdrawal", amountCents: 260_000, effectiveDate: "2026-11-28", accountId: "cash" };
+  const plan = (candidates, decisions = [], obligation = bill) => planObligations([obligation], candidates, decisions, "2026-12-01", "2026-11-25").get("rent");
+
+  assert.equal(plan([charge]).nextChargeDate, "2026-12-28");
+  assert.equal(plan([charge], [], { ...bill, cadence: null }).covered, true);
+  assert.equal(plan([{ ...charge, categoryId: "other" }]).nextChargeDate, "2026-11-28");
+  assert.equal(plan([{ ...charge, id: "duplicate" }, charge]).nextChargeDate, "2026-11-28");
+  assert.equal(plan([charge], [{ obligationId: "rent", candidateType: "transaction", candidateId: "charge", status: "dismissed" }]).nextChargeDate, "2026-11-28");
+});
+
 test("suggested confirmations prefer expenses in the obligation category or still in review", () => {
   const obligation = { id: "hyatt", name: "Hyatt Payment", amountCents: 19000, dueDate: "2026-09-05", accountId: "cash", categoryId: "fees" };
   const expected = { id: "expected", type: "transaction", kind: "expense", categoryId: "fees", description: "Hyatt credit card", amountCents: 24000, effectiveDate: "2026-09-06", accountId: "cash" };

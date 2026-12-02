@@ -68,9 +68,11 @@ export function matchStrength(obligation: ObligationForCoverage, candidate: Obli
   const obligationTokens = tokens(obligation.name);
   const candidateTokens = new Set(tokens(candidate.description));
   const nameCoverage = obligationTokens.filter(token => candidateTokens.has(token)).length / Math.max(obligationTokens.length, 1);
-  if (!nameCoverage) return null;
   const dateGap = dayDistance(nearestScheduledDate(obligation, candidate.effectiveDate), candidate.effectiveDate);
   const amountGap = Math.abs(obligation.amountCents - candidate.amountCents);
+  if (dateGap <= 7 && amountGap === 0 && obligation.categoryId
+    && candidate.kind === "expense" && candidate.categoryId === obligation.categoryId && !candidate.needsReview) return "automatic";
+  if (!nameCoverage) return null;
   if (nameCoverage >= 0.7 && dateGap <= 7 && amountGap <= Math.max(1000, obligation.amountCents * 0.15)) return "automatic";
   if (dateGap <= 14 && amountGap <= Math.max(5000, obligation.amountCents * 0.35)) return "possible";
   return null;
